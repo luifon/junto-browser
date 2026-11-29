@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """A stand-in for the Junto native messaging host, for work on the extension without the client.
 
-Chrome starts it when the extension connects. It answers the hello, asks for the list of tabs,
-asks to start a share of each tab on which the person pressed the extension button, and writes
-every message to the log file named by JUNTO_MOCK_HOST_LOG (default: junto-mock-host.log in the
-temporary folder of the system).
+Chrome starts it when the extension connects. It sends the hello of a client, asks the extension
+to open the picker of Chrome once the extension answers (unless JUNTO_MOCK_HOST_CHOOSE is "0"),
+and writes every message to the log file named by JUNTO_MOCK_HOST_LOG (default:
+junto-mock-host.log in the temporary folder of the system). It does not answer an offer.
 """
 
 import json
@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 
 def read_message(stream):
@@ -35,27 +35,24 @@ def write_message(stream, message):
 
 
 class Host:
-    def __init__(self, send, log):
+    def __init__(self, send, log, choose=True):
         self.send = send
         self.log = log
+        self.choose = choose
         self.request = 0
 
     def next_request(self):
         self.request += 1
         return self.request
 
+    def start(self):
+        self.out({"kind": "hello", "version": PROTOCOL_VERSION})
+
     def receive(self, message):
         self.log("from extension", message)
         kind = message.get("kind") if isinstance(message, dict) else None
-        if kind == "hello":
-            self.out({"kind": "hello", "version": PROTOCOL_VERSION})
-            self.out({"kind": "list-tabs", "request": self.next_request()})
-        elif kind == "invoked":
-            tab = message.get("tab") or {}
-            if isinstance(tab.get("tabId"), int):
-                self.out(
-                    {"kind": "start", "request": self.next_request(), "tabId": tab["tabId"], "sound": True}
-                )
+        if kind == "hello" and message.get("version") == PROTOCOL_VERSION and self.choose:
+            self.out({"kind": "choose", "request": self.next_request(), "frameRate": 30, "limit": None})
 
     def out(self, message):
         self.log("to extension", message)
@@ -70,8 +67,10 @@ def main():
             log_file.write(f"{time.strftime('%H:%M:%S')} {direction}: {json.dumps(message)}\n")
             log_file.flush()
 
-        host = Host(lambda message: write_message(sys.stdout.buffer, message), log)
+        choose = os.environ.get("JUNTO_MOCK_HOST_CHOOSE") != "0"
+        host = Host(lambda message: write_message(sys.stdout.buffer, message), log, choose)
         log("host", {"started": sys.argv[1:]})
+        host.start()
         while True:
             message = read_message(sys.stdin.buffer)
             if message is None:

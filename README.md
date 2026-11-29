@@ -2,9 +2,9 @@
 
 A Chrome extension that lets the [Junto](https://github.com/luifon/junto) desktop client share one browser tab in a call, with the picture and the sound of that tab only.
 
-Junto is a self-hosted application for team chat, voice and video calls, and screen sharing. Its desktop client can share a screen, a window or an application, with the sound of the system or of one application. A browser plays the sound of all its tabs through one application, and only the browser itself can capture one tab. Chrome gives that capture to extensions through `chrome.tabCapture` (ADR 0001). The extension is for Chrome only.
+Junto is a self-hosted application for team chat, voice and video calls, and screen sharing. Its desktop client can share a screen, a window or an application, with the sound of the system or of one application. A browser plays the sound of all its tabs through one application, and only the browser itself can capture one tab. The person opens the Browser tab of the share dialog of Junto and presses Share; Junto asks the extension, which opens the picker of Chrome with the open tabs, and sends the chosen tab to Junto over a WebRTC connection on the same computer (ADR 0001). The extension is for Chrome only.
 
-**Status:** early. The extension lists the open tabs, records the tabs on which the person pressed its button, and has the message format of its exchange with the client, with tests. The capture of a tab, the connection to the client, and the Junto side (the native messaging host and the share source of a tab) are not built. `docs/plan.md` lists the work in order.
+**Status:** the capture, the connection to the client and its errors are built and tested; the Junto side (the native messaging host and the Browser tab of the share dialog) is Junto issue #26. Not published in the Chrome Web Store yet. `docs/plan.md` lists what is open.
 
 ## Documents
 
@@ -25,11 +25,22 @@ npm test        # the unit tests
 npm run build   # writes the unpacked extension to dist/
 ```
 
-Load it in Chrome: open `chrome://extensions`, turn on "Developer mode", press "Load unpacked" and choose `dist/`. Chrome shows the identifier of the extension on its card; the mock host needs it.
+Load it in Chrome: open `chrome://extensions`, turn on "Developer mode", press "Load unpacked" and choose `dist/`. The fixed key of the manifest gives it the identifier `lfjnokfeiegidolffmggbkbdegnmlmgf`, which the Junto client allows (ADR 0001).
+
+## Check it in Chrome
+
+`tools/chrome-check/check.mjs` runs `dist/` in Chrome with a stand-in of the client and checks the picker, the offer with picture and sound, the end when the tab closes, and the refusals `busy` and `not-a-tab`. It needs a display and Chrome 120 or later:
+
+```sh
+npm run build
+CHROME=/opt/google/chrome/chrome xvfb-run -a node tools/chrome-check/check.mjs
+```
+
+The window case needs a window of another program on that display, named by `CHECK_WINDOW_TITLE`; without it the case is skipped. Under Xvfb without a window manager, the window must carry the property `WM_STATE` (for example `xprop -id <window> -f WM_STATE 32c -set WM_STATE 1,0`), which the window list of Chrome requires. `CHROME_NO_SANDBOX=1` starts Chrome without its sandbox, for a container.
 
 ## Develop without the Junto client
 
-`tools/mock-host/` is a stand-in for the Junto native messaging host. It answers the hello, asks for the list of tabs, asks to start a share of a tab on which you pressed the button of the extension, and writes every message to a log file. See `tools/mock-host/README.md`.
+`tools/mock-host/` is a stand-in for the Junto native messaging host. It sends the hello of a client, asks for a tab once the extension answers, and writes every message to a log file. See `tools/mock-host/README.md`.
 
 ## Licence
 
