@@ -12,6 +12,7 @@ export interface PictureLimit {
 export type FromClient =
   | { kind: "hello"; version: number }
   | { kind: "choose"; request: number; frameRate: number; limit: PictureLimit | null }
+  | { kind: "cancel"; request: number }
   | { kind: "answer"; share: string; sdp: string }
   | { kind: "candidate"; share: string; candidate: string; mid: string | null }
   | { kind: "stop"; share: string }
@@ -65,6 +66,8 @@ export function readFromClient(value: unknown): FromClient | null {
         ? { kind: "choose", request: value.request, frameRate: value.frameRate, limit }
         : null;
     }
+    case "cancel":
+      return isCount(value.request) ? { kind: "cancel", request: value.request } : null;
     case "answer":
       return isText(value.share) && isText(value.sdp)
         ? { kind: "answer", share: value.share, sdp: value.sdp }

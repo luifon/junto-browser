@@ -10,6 +10,7 @@ Protocol version: 2. The client sends `hello` when it connects to the host; the 
 |---|---|---|
 | `hello` | `version` | The client's protocol version. |
 | `choose` | `request`, `frameRate`, `limit` | Asks the person to choose a tab in the picker of Chrome. `frameRate`: pictures per second; `limit`: `{ width, height }`, the largest picture, or null for the size of the tab. |
+| `cancel` | `request` | The client no longer wants the tab of a `choose` whose picker is open: when the person chooses a tab, it is not offered. |
 | `answer` | `share`, `sdp` | The WebRTC answer to the offer of a share. |
 | `candidate` | `share`, `candidate`, `mid` | A WebRTC candidate of the client. |
 | `stop` | `share` | Ends a share. |

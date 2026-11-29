@@ -4,7 +4,7 @@ A Chrome extension that lets the [Junto](https://github.com/luifon/junto) deskto
 
 Junto is a self-hosted application for team chat, voice and video calls, and screen sharing. Its desktop client can share a screen, a window or an application, with the sound of the system or of one application. A browser plays the sound of all its tabs through one application, and only the browser itself can capture one tab. The person opens the Browser tab of the share dialog of Junto and presses Share; Junto asks the extension, which opens the picker of Chrome with the open tabs, and sends the chosen tab to Junto over a WebRTC connection on the same computer (ADR 0001). The extension is for Chrome only.
 
-**Status:** the capture, the connection to the client and its errors are built and tested; the Junto side (the native messaging host and the Browser tab of the share dialog) is Junto issue #26. Not published in the Chrome Web Store yet. `docs/plan.md` lists what is open.
+**Status:** the capture, the connection to the client and its errors are built and tested; the Junto client has the native messaging host and the Browser tab of its share dialog (Junto issue #26). Not published in the Chrome Web Store yet. `docs/plan.md` lists what is open.
 
 ## Documents
 

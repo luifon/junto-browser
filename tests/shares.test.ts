@@ -204,6 +204,23 @@ describe("Shares", () => {
     expect(sent[1]).toMatchObject({ kind: "offer", request: 7 });
   });
 
+  it("offers nothing for a request that the client cancelled while the picker was open", async () => {
+    let open: (stream: FakeStream) => void = () => {};
+    const video = new FakeTrack("video", "browser");
+    const { shares, sent, connections, idle } = setup(
+      () => new Promise<FakeStream>((resolve) => (open = resolve)),
+    );
+    const choosing = shares.receive(choose);
+    await shares.receive({ kind: "cancel", request: 99 });
+    await shares.receive({ kind: "cancel", request: 7 });
+    open(new FakeStream([video]));
+    await choosing;
+    expect(sent).toEqual([]);
+    expect(video.stopped).toBe(true);
+    expect(connections).toHaveLength(0);
+    expect(idle()).toBe(1);
+  });
+
   it("ends a share when the tab ends, when the client stops it and when the client goes", async () => {
     const tracks = [new FakeTrack("video", "browser"), new FakeTrack("video", "browser"), new FakeTrack("video", "browser")];
     let index = 0;

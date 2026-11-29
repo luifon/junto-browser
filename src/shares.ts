@@ -43,7 +43,8 @@ export function displayOptions(message: Choose): DisplayMediaStreamOptions {
 
 export class Shares {
   private readonly shares = new Map<string, Share>();
-  private choosing = false;
+  private choosing: number | null = null;
+  private cancelled = false;
 
   constructor(
     private readonly media: Media,
@@ -66,6 +67,11 @@ export class Shares {
       case "candidate":
         await this.candidate(message.share, message.candidate, message.mid);
         return;
+      case "cancel":
+        if (this.choosing === message.request) {
+          this.cancelled = true;
+        }
+        return;
       case "stop":
         this.end(message.share, "stopped", false);
         return;
@@ -84,16 +90,21 @@ export class Shares {
   }
 
   private async choose(message: Choose): Promise<void> {
-    if (this.choosing) {
+    if (this.choosing !== null) {
       this.refuse(message.request, "busy", null);
       return;
     }
-    this.choosing = true;
+    this.choosing = message.request;
+    this.cancelled = false;
     let stream: MediaStream;
     try {
       stream = await this.media.getDisplayMedia(displayOptions(message));
     } catch (error) {
-      this.choosing = false;
+      this.choosing = null;
+      if (this.cancelled) {
+        this.checkIdle();
+        return;
+      }
       const name = error instanceof Error ? error.name : "";
       if (name === "NotAllowedError" || name === "AbortError") {
         this.refuse(message.request, "cancelled", null);
@@ -103,7 +114,14 @@ export class Shares {
       this.checkIdle();
       return;
     }
-    this.choosing = false;
+    this.choosing = null;
+    if (this.cancelled) {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      this.checkIdle();
+      return;
+    }
     const video = stream.getVideoTracks()[0];
     const surface = (video?.getSettings() as { displaySurface?: string } | undefined)
       ?.displaySurface;
@@ -195,7 +213,7 @@ export class Shares {
   }
 
   private checkIdle(): void {
-    if (this.shares.size === 0 && !this.choosing) {
+    if (this.shares.size === 0 && this.choosing === null) {
       this.idle();
     }
   }

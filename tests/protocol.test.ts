@@ -26,6 +26,7 @@ describe("readFromClient", () => {
     });
     expect(readFromClient({ kind: "stop", share: "a" })).toEqual({ kind: "stop", share: "a" });
     expect(readFromClient({ kind: "client-ended" })).toEqual({ kind: "client-ended" });
+    expect(readFromClient({ kind: "cancel", request: 3 })).toEqual({ kind: "cancel", request: 3 });
   });
 
   it("refuses a message of another form", () => {
@@ -40,6 +41,7 @@ describe("readFromClient", () => {
     expect(
       readFromClient({ kind: "choose", request: 1, frameRate: 30, limit: { width: 0, height: 9 } }),
     ).toBeNull();
+    expect(readFromClient({ kind: "cancel", request: -2 })).toBeNull();
     expect(readFromClient({ kind: "answer", share: "", sdp: "v=0" })).toBeNull();
     expect(readFromClient({ kind: "candidate", share: "a", candidate: "", mid: 3 })).toBeNull();
   });
