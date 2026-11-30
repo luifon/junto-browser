@@ -26,6 +26,9 @@ class FakePort implements HostPort {
 function setup() {
   const ports: FakePort[] = [];
   const offscreen: FromClient[] = [];
+  const clients: string[] = [];
+  let next = 0;
+  let deliver: (message: FromClient) => Promise<void> = async () => {};
   const events: string[] = [];
   const link = new Link({
     connectNative: () => {
@@ -33,8 +36,11 @@ function setup() {
       ports.push(port);
       return port;
     },
-    toOffscreen: async (message) => {
+    newClientId: () => `client-${++next}`,
+    toOffscreen: async (message, client) => {
+      await deliver(message);
       offscreen.push(message);
+      clients.push(client);
     },
     closeOffscreen: async () => {
       events.push("close");
@@ -42,7 +48,14 @@ function setup() {
     retryLater: () => events.push("retry"),
     connected: () => events.push("connected"),
   });
-  return { link, ports, offscreen, events };
+  return {
+    link,
+    ports,
+    offscreen,
+    clients,
+    events,
+    delivering: (how: (message: FromClient) => Promise<void>) => (deliver = how),
+  };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -87,6 +100,7 @@ describe("Link", () => {
     expect(offscreen).toHaveLength(1);
 
     ports[0]!.disconnect();
+    await settle();
     expect(link.isConnected()).toBe(false);
     expect(offscreen.at(-1)).toEqual({ kind: "client-ended" });
     expect(events).toEqual(["connected", "retry"]);
@@ -95,12 +109,95 @@ describe("Link", () => {
     expect(events.at(-1)).toBe("connected");
   });
 
-  it("passes the messages of the offscreen document to the host and closes it when idle", () => {
-    const { link, ports, events } = setup();
+  it("passes the messages of the offscreen document to the host and closes it when idle", async () => {
+    const { link, ports, offscreen, clients, events } = setup();
     link.connect();
-    link.fromOffscreen({ kind: "ended", share: "s", reason: "source-ended" });
-    expect(ports[0]!.posted).toEqual([{ kind: "ended", share: "s", reason: "source-ended" }]);
-    link.fromOffscreen({ kind: "idle" });
+    ports[0]!.deliver({ kind: "hello", version: PROTOCOL_VERSION });
+    ports[0]!.deliver({ kind: "stop", share: "s" });
+    await settle();
+    expect(offscreen).toHaveLength(1);
+    link.fromOffscreen({ kind: "ended", share: "s", reason: "source-ended" }, clients[0]!);
+    expect(ports[0]!.posted.at(-1)).toEqual({ kind: "ended", share: "s", reason: "source-ended" });
+    link.fromOffscreen({ kind: "idle" }, clients[0]!);
+    await settle();
     expect(events).toContain("close");
+  });
+
+  it("passes a message that was sent for an earlier client to nobody", async () => {
+    const { link, ports, clients } = setup();
+    link.connect();
+    ports[0]!.deliver({ kind: "hello", version: PROTOCOL_VERSION });
+    ports[0]!.deliver({ kind: "choose", request: 1, frameRate: 30, limit: null });
+    ports[0]!.deliver({ kind: "client-ended" });
+    ports[0]!.deliver({ kind: "hello", version: PROTOCOL_VERSION });
+    ports[0]!.deliver({ kind: "choose", request: 1, frameRate: 30, limit: null });
+    await settle();
+    const [earlier, , later] = clients;
+    expect(earlier).not.toBe(later);
+    const before = ports[0]!.posted.length;
+    const offer = { kind: "offer", request: 1, share: "s", sdp: "v=0", sound: false } as const;
+    link.fromOffscreen(offer, earlier!);
+    expect(ports[0]!.posted).toHaveLength(before);
+    link.fromOffscreen(offer, later!);
+    expect(ports[0]!.posted.at(-1)).toEqual(offer);
+
+    ports[0]!.disconnect();
+    link.connect();
+    ports[1]!.deliver({ kind: "hello", version: PROTOCOL_VERSION });
+    link.fromOffscreen(offer, later!);
+    expect(ports[1]!.posted).toHaveLength(1);
+  });
+
+  it("delivers a cancel and the end of the client after the request that opens the document", async () => {
+    const { link, ports, offscreen, delivering } = setup();
+    let created: () => void = () => {};
+    const creating = new Promise<void>((resolve) => (created = resolve));
+    delivering((message) => (message.kind === "choose" ? creating : Promise.resolve()));
+    link.connect();
+    ports[0]!.deliver({ kind: "hello", version: PROTOCOL_VERSION });
+    ports[0]!.deliver({ kind: "choose", request: 1, frameRate: 30, limit: null });
+    ports[0]!.deliver({ kind: "cancel", request: 1 });
+    ports[0]!.deliver({ kind: "client-ended" });
+    await settle();
+    expect(offscreen).toEqual([]);
+    created();
+    await settle();
+    expect(offscreen.map((message) => message.kind)).toEqual(["choose", "cancel", "client-ended"]);
+  });
+
+  it("keeps the document while a request has no answer, and closes it after a cancel", async () => {
+    const { link, ports, clients, events } = setup();
+    link.connect();
+    ports[0]!.deliver({ kind: "hello", version: PROTOCOL_VERSION });
+    ports[0]!.deliver({ kind: "choose", request: 1, frameRate: 30, limit: null });
+    await settle();
+    link.fromOffscreen({ kind: "idle" }, clients[0]!);
+    await settle();
+    expect(events).not.toContain("close");
+    ports[0]!.deliver({ kind: "cancel", request: 1 });
+    await settle();
+    link.fromOffscreen({ kind: "idle" }, clients[0]!);
+    await settle();
+    expect(events).toContain("close");
+  });
+
+  it("refuses a request that the offscreen document did not get, and delivers the next", async () => {
+    const { link, ports, offscreen, delivering } = setup();
+    delivering((message) =>
+      message.kind === "choose" && message.request === 1
+        ? Promise.reject(new Error("no document"))
+        : Promise.resolve(),
+    );
+    link.connect();
+    ports[0]!.deliver({ kind: "hello", version: PROTOCOL_VERSION });
+    ports[0]!.deliver({ kind: "choose", request: 1, frameRate: 30, limit: null });
+    ports[0]!.deliver({ kind: "choose", request: 2, frameRate: 30, limit: null });
+    await settle();
+    expect(ports[0]!.posted.at(-1)).toMatchObject({
+      kind: "refused",
+      request: 1,
+      reason: "capture-failed",
+    });
+    expect(offscreen).toEqual([{ kind: "choose", request: 2, frameRate: 30, limit: null }]);
   });
 });

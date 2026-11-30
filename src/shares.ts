@@ -9,8 +9,16 @@ export interface Media {
 }
 
 interface Share {
+  request: number;
+  offered: boolean;
   connection: RTCPeerConnection;
   stream: MediaStream;
+}
+
+/** A request whose picker is open. `wanted` is false once its client cancelled it or went. */
+interface Choosing {
+  request: number;
+  wanted: boolean;
 }
 
 type Choose = Extract<FromClient, { kind: "choose" }>;
@@ -43,8 +51,7 @@ export function displayOptions(message: Choose): DisplayMediaStreamOptions {
 
 export class Shares {
   private readonly shares = new Map<string, Share>();
-  private choosing: number | null = null;
-  private cancelled = false;
+  private choosing: Choosing | null = null;
 
   constructor(
     private readonly media: Media,
@@ -68,14 +75,15 @@ export class Shares {
         await this.candidate(message.share, message.candidate, message.mid);
         return;
       case "cancel":
-        if (this.choosing === message.request) {
-          this.cancelled = true;
-        }
+        this.cancel(message.request);
         return;
       case "stop":
         this.end(message.share, "stopped", false);
         return;
       case "client-ended":
+        if (this.choosing !== null) {
+          this.choosing.wanted = false;
+        }
         for (const share of [...this.shares.keys()]) {
           this.end(share, "stopped", false);
         }
@@ -94,31 +102,27 @@ export class Shares {
       this.refuse(message.request, "busy", null);
       return;
     }
-    this.choosing = message.request;
-    this.cancelled = false;
+    const choosing: Choosing = { request: message.request, wanted: true };
+    this.choosing = choosing;
     let stream: MediaStream;
     try {
       stream = await this.media.getDisplayMedia(displayOptions(message));
     } catch (error) {
       this.choosing = null;
-      if (this.cancelled) {
-        this.checkIdle();
-        return;
-      }
-      const name = error instanceof Error ? error.name : "";
-      if (name === "NotAllowedError" || name === "AbortError") {
-        this.refuse(message.request, "cancelled", null);
-      } else {
-        this.refuse(message.request, "capture-failed", String(error));
+      if (choosing.wanted) {
+        const name = error instanceof Error ? error.name : "";
+        if (name === "NotAllowedError" || name === "AbortError") {
+          this.refuse(message.request, "cancelled", null);
+        } else {
+          this.refuse(message.request, "capture-failed", String(error));
+        }
       }
       this.checkIdle();
       return;
     }
     this.choosing = null;
-    if (this.cancelled) {
-      for (const track of stream.getTracks()) {
-        track.stop();
-      }
+    if (!choosing.wanted) {
+      stopTracks(stream);
       this.checkIdle();
       return;
     }
@@ -126,16 +130,15 @@ export class Shares {
     const surface = (video?.getSettings() as { displaySurface?: string } | undefined)
       ?.displaySurface;
     if (video === undefined || surface !== "browser") {
-      for (const track of stream.getTracks()) {
-        track.stop();
-      }
+      stopTracks(stream);
       this.refuse(message.request, "not-a-tab", surface ?? null);
       this.checkIdle();
       return;
     }
     const share = this.media.newShareId();
     const connection = this.media.createPeerConnection();
-    this.shares.set(share, { connection, stream });
+    const held: Share = { request: message.request, offered: false, connection, stream };
+    this.shares.set(share, held);
     video.contentHint = "detail";
     for (const track of stream.getTracks()) {
       connection.addTrack(track, stream);
@@ -154,24 +157,45 @@ export class Shares {
     });
     try {
       const offer = await connection.createOffer();
-      await connection.setLocalDescription(offer);
-      await limitPicture(connection);
-      const sdp = connection.localDescription?.sdp ?? offer.sdp ?? "";
       if (!this.shares.has(share)) {
         return;
       }
+      await connection.setLocalDescription(offer);
+      if (!this.shares.has(share)) {
+        return;
+      }
+      await limitPicture(connection);
+      if (!this.shares.has(share)) {
+        return;
+      }
+      held.offered = true;
       this.send({
         kind: "offer",
         request: message.request,
         share,
-        sdp,
+        sdp: connection.localDescription?.sdp ?? offer.sdp ?? "",
         sound: stream.getAudioTracks().length > 0,
       });
     } catch (error) {
-      this.shares.delete(share);
-      close({ connection, stream });
+      if (!this.shares.delete(share)) {
+        return;
+      }
+      close(held);
       this.refuse(message.request, "capture-failed", String(error));
       this.checkIdle();
+    }
+  }
+
+  /** The client does not know the share of this request: its picker is open, its offer is
+   *  not sent yet, or the offer and this message crossed. */
+  private cancel(request: number): void {
+    if (this.choosing?.request === request) {
+      this.choosing.wanted = false;
+    }
+    for (const [share, held] of [...this.shares]) {
+      if (held.request === request) {
+        this.end(share, "stopped", false);
+      }
     }
   }
 
@@ -207,7 +231,11 @@ export class Shares {
     this.shares.delete(share);
     close(held);
     if (announce) {
-      this.send({ kind: "ended", share, reason });
+      if (held.offered) {
+        this.send({ kind: "ended", share, reason });
+      } else {
+        this.refuse(held.request, "capture-failed", reason);
+      }
     }
     this.checkIdle();
   }
@@ -219,10 +247,14 @@ export class Shares {
   }
 }
 
-function close(share: Share): void {
-  for (const track of share.stream.getTracks()) {
+function stopTracks(stream: MediaStream): void {
+  for (const track of stream.getTracks()) {
     track.stop();
   }
+}
+
+function close(share: Share): void {
+  stopTracks(share.stream);
   share.connection.close();
 }
 

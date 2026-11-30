@@ -51,10 +51,11 @@ class FakeConnection extends EventTarget {
     return this.senders.map((sender) => ({
       track: sender.track,
       getParameters: () => ({ encodings: this.encodings }),
-      setParameters: async (parameters: { degradationPreference?: string }) => {
-        this.degradation = parameters.degradationPreference;
-      },
+      setParameters: (parameters: { degradationPreference?: string }) => this.setParameters(parameters),
     }));
+  }
+  async setParameters(parameters: { degradationPreference?: string }) {
+    this.degradation = parameters.degradationPreference;
   }
   async createOffer() {
     return { type: "offer", sdp: "v=0 offer" };
@@ -85,7 +86,28 @@ class FakeConnection extends EventTarget {
   }
 }
 
-function setup(chosen: () => Promise<FakeStream>) {
+/** Holds one step of the offer of a connection until it is released or fails. */
+function holding(step: "createOffer" | "setLocalDescription" | "setParameters") {
+  let reach: () => void = () => {};
+  let release: () => void = () => {};
+  let fail: (error: unknown) => void = () => {};
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  const released = new Promise<void>((resolve, reject) => {
+    release = resolve;
+    fail = reject;
+  });
+  const prepare = (connection: FakeConnection) => {
+    const original = connection[step].bind(connection) as (value: never) => Promise<unknown>;
+    (connection as unknown as Record<string, unknown>)[step] = async (value: never) => {
+      reach();
+      await released;
+      return original(value);
+    };
+  };
+  return { reached, prepare, release: () => release(), fail: (error: unknown) => fail(error) };
+}
+
+function setup(chosen: () => Promise<FakeStream>, prepare: (connection: FakeConnection) => void = () => {}) {
   const sent: FromExtension[] = [];
   const connections: FakeConnection[] = [];
   let idle = 0;
@@ -94,6 +116,7 @@ function setup(chosen: () => Promise<FakeStream>) {
     getDisplayMedia: vi.fn(async () => (await chosen()) as unknown as MediaStream),
     createPeerConnection: () => {
       const connection = new FakeConnection();
+      prepare(connection);
       connections.push(connection);
       return connection as unknown as RTCPeerConnection;
     },
@@ -218,6 +241,125 @@ describe("Shares", () => {
     expect(sent).toEqual([]);
     expect(video.stopped).toBe(true);
     expect(connections).toHaveLength(0);
+    expect(idle()).toBe(1);
+  });
+
+  it("ends a pending choice when the client goes, and a new client with the same number gets no offer of it", async () => {
+    let open: (stream: FakeStream) => void = () => {};
+    const video = new FakeTrack("video", "browser");
+    const { shares, sent, connections, idle } = setup(
+      () => new Promise<FakeStream>((resolve) => (open = resolve)),
+    );
+    const choosing = shares.receive(choose);
+    await shares.receive({ kind: "client-ended" });
+    await shares.receive(choose);
+    expect(sent).toEqual([{ kind: "refused", request: 7, reason: "busy", detail: null }]);
+    open(new FakeStream([video]));
+    await choosing;
+    expect(sent).toHaveLength(1);
+    expect(video.stopped).toBe(true);
+    expect(connections).toHaveLength(0);
+    expect(shares.count()).toBe(0);
+    expect(idle()).toBe(1);
+  });
+
+  it("stops the tab of a client that went while the picker was open", async () => {
+    let open: (stream: FakeStream) => void = () => {};
+    const tracks = [new FakeTrack("video", "browser"), new FakeTrack("audio", undefined)];
+    const { shares, sent, connections, idle } = setup(
+      () => new Promise<FakeStream>((resolve) => (open = resolve)),
+    );
+    const choosing = shares.receive(choose);
+    await shares.receive({ kind: "client-ended" });
+    open(new FakeStream(tracks));
+    await choosing;
+    expect(sent).toEqual([]);
+    expect(tracks.every((track) => track.stopped)).toBe(true);
+    expect(connections).toHaveLength(0);
+    expect(idle()).toBe(1);
+  });
+
+  it("tells nothing of a picker that closes after its client went", async () => {
+    let refuse: (error: unknown) => void = () => {};
+    const { shares, sent, idle } = setup(
+      () => new Promise<FakeStream>((_, reject) => (refuse = reject)),
+    );
+    const choosing = shares.receive(choose);
+    await shares.receive({ kind: "client-ended" });
+    refuse(new DOMException("Permission denied", "NotAllowedError"));
+    await choosing;
+    expect(sent).toEqual([]);
+    expect(idle()).toBe(1);
+  });
+
+  for (const step of ["createOffer", "setLocalDescription", "setParameters"] as const) {
+    for (const message of [{ kind: "cancel", request: 7 }, { kind: "client-ended" }] as const) {
+      it(`stops the chosen tab on ${message.kind} while ${step} is pending`, async () => {
+        const tracks = [new FakeTrack("video", "browser"), new FakeTrack("audio", undefined)];
+        const held = holding(step);
+        const { shares, sent, connections, idle } = setup(async () => new FakeStream(tracks), held.prepare);
+        const choosing = shares.receive(choose);
+        await held.reached;
+        await shares.receive(message);
+        expect(tracks.every((track) => track.stopped)).toBe(true);
+        expect(connections[0]!.closed).toBe(true);
+        held.release();
+        await choosing;
+        expect(sent).toEqual([]);
+        expect(shares.count()).toBe(0);
+        expect(idle()).toBe(1);
+      });
+    }
+  }
+
+  it("refuses nothing when an offer fails because its request was cancelled", async () => {
+    const held = holding("createOffer");
+    const { shares, sent, idle } = setup(
+      async () => new FakeStream([new FakeTrack("video", "browser")]),
+      held.prepare,
+    );
+    const choosing = shares.receive(choose);
+    await held.reached;
+    await shares.receive({ kind: "cancel", request: 7 });
+    held.fail(new DOMException("closed", "InvalidStateError"));
+    await choosing;
+    expect(sent).toEqual([]);
+    expect(idle()).toBe(1);
+  });
+
+  it("refuses a request whose tab ends before its offer is sent", async () => {
+    const video = new FakeTrack("video", "browser");
+    const held = holding("createOffer");
+    const { shares, sent, connections, idle } = setup(async () => new FakeStream([video]), held.prepare);
+    const choosing = shares.receive(choose);
+    await held.reached;
+    video.end();
+    held.release();
+    await choosing;
+    expect(sent).toEqual([
+      { kind: "refused", request: 7, reason: "capture-failed", detail: "source-ended" },
+    ]);
+    expect(connections[0]!.closed).toBe(true);
+    expect(idle()).toBe(1);
+  });
+
+  it("ends a share whose offer was sent before the cancel of its request arrived", async () => {
+    const tracks = [new FakeTrack("video", "browser"), new FakeTrack("audio", undefined)];
+    const other = new FakeTrack("video", "browser");
+    const streams = [new FakeStream([other]), new FakeStream(tracks)];
+    const { shares, sent, connections, idle } = setup(async () => streams.shift()!);
+    await shares.receive({ ...choose, request: 6 });
+    await shares.receive(choose);
+    expect(sent.at(-1)).toMatchObject({ kind: "offer", request: 7 });
+    const before = sent.length;
+    await shares.receive({ kind: "cancel", request: 7 });
+    expect(tracks.every((track) => track.stopped)).toBe(true);
+    expect(connections[1]!.closed).toBe(true);
+    expect(sent).toHaveLength(before);
+    expect(other.stopped).toBe(false);
+    expect(shares.count()).toBe(1);
+    await shares.receive({ kind: "cancel", request: 6 });
+    expect(other.stopped).toBe(true);
     expect(idle()).toBe(1);
   });
 

@@ -24,12 +24,13 @@ async function ensureOffscreen(): Promise<void> {
 
 const link = new Link({
   connectNative: () => chrome.runtime.connectNative(HOST_NAME),
-  toOffscreen: async (message: FromClient) => {
+  newClientId: () => crypto.randomUUID(),
+  toOffscreen: async (message: FromClient, client: string) => {
     if (message.kind !== "choose" && !(await chrome.offscreen.hasDocument())) {
       return;
     }
     await ensureOffscreen();
-    await chrome.runtime.sendMessage({ target: "offscreen", message });
+    await chrome.runtime.sendMessage({ target: "offscreen", client, message });
   },
   closeOffscreen: async () => {
     if (await chrome.offscreen.hasDocument()) {
@@ -45,9 +46,13 @@ const link = new Link({
 });
 
 chrome.runtime.onMessage.addListener((value: unknown) => {
-  const envelope = value as { target?: unknown; message?: FromExtension | { kind: "idle" } };
+  const envelope = value as {
+    target?: unknown;
+    client?: string;
+    message?: FromExtension | { kind: "idle" };
+  };
   if (envelope.target === "background" && envelope.message !== undefined) {
-    link.fromOffscreen(envelope.message);
+    link.fromOffscreen(envelope.message, envelope.client ?? "");
   }
   return false;
 });
