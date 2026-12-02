@@ -1,4 +1,5 @@
 import io
+import json
 import pathlib
 import unittest
 
@@ -23,20 +24,26 @@ class HostTest(unittest.TestCase):
         self.sent = []
         self.host = host.Host(self.sent.append, lambda direction, message: None)
 
-    def test_a_hello_is_answered_and_the_tabs_are_asked_for(self):
-        self.host.receive({"kind": "hello", "version": 1})
+    def test_the_host_says_hello_and_asks_for_a_tab_after_the_answer(self):
+        self.host.start()
+        self.host.receive({"kind": "hello", "version": 2})
         self.assertEqual(
             self.sent,
-            [{"kind": "hello", "version": 1}, {"kind": "list-tabs", "request": 1}],
+            [
+                {"kind": "hello", "version": 2},
+                {"kind": "choose", "request": 1, "frameRate": 30, "limit": None},
+            ],
         )
 
-    def test_an_invoked_tab_is_asked_to_start(self):
-        self.host.receive({"kind": "invoked", "tab": {"tabId": 7}})
-        self.assertEqual(self.sent, [{"kind": "start", "request": 1, "tabId": 7, "sound": True}])
+    def test_no_choice_without_the_wish_or_with_another_version(self):
+        quiet = host.Host(self.sent.append, lambda direction, message: None, choose=False)
+        quiet.receive({"kind": "hello", "version": 2})
+        self.host.receive({"kind": "hello", "version": 1})
+        self.assertEqual(self.sent, [])
 
     def test_other_messages_get_no_answer(self):
-        self.host.receive({"kind": "tabs", "request": 1, "tabs": []})
-        self.host.receive({"kind": "invoked", "tab": {}})
+        self.host.receive({"kind": "offer", "request": 1, "share": "s", "sdp": "v=0", "sound": True})
+        self.host.receive({"kind": "refused", "request": 1, "reason": "cancelled", "detail": None})
         self.host.receive("not an object")
         self.assertEqual(self.sent, [])
 
@@ -47,6 +54,11 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(result["name"], "junto.browser")
         self.assertEqual(result["type"], "stdio")
         self.assertEqual(result["allowed_origins"], [f"chrome-extension://{'a' * 32}/"])
+
+    def test_the_development_identifier_is_that_of_the_key_of_the_manifest(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        key = json.loads((root / "src" / "manifest.json").read_text(encoding="utf-8"))["key"]
+        self.assertEqual(install.identifier_of_key(key), install.EXTENSION_ID)
 
     def test_the_folder_of_chrome_on_each_system(self):
         home = pathlib.Path("/home/example")

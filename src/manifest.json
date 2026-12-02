@@ -2,19 +2,16 @@
   "manifest_version": 3,
   "name": "Junto",
   "version": "0.1.0",
-  "description": "Share one browser tab, with its picture and its sound, in a Junto call.",
+  "description": "Share one Chrome tab, with its picture and its sound, from the share dialog of the Junto desktop client.",
   "minimum_chrome_version": "120",
-  "permissions": ["tabs", "tabCapture", "nativeMessaging", "offscreen"],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoxNX8bN0WzvOQCPEmM8G7BIpU5NRj81/v1W3fNlaO3/oxpnnSYSJEIWXCNFivJ87E8dTOHpOSRpE9HxnU1h5nF71vmPGC67iCuvWSQMGO6tMomZcF8thP9bGCWIZ/dlDUZOBxO05NVRB823tSOkyK8p6I2CX37eK4s8gx6uSKTkBkw5LK3aiMT/9rUfXLrOcc/zmJqkLx7VmUJeaFD9WKhLoyZidg5O/X2cBWW+rbgZjLwjxJJyF/r9DQ8DqTX0aC+Qmjzgd+O20xtUMl0nhWGHAHs1UR2VuFAEq+VBucIS2IUJ9FNMRd+4J9pbD1NlzfuzuB6fWH7qBiiAAsceIIwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "offscreen",
+    "alarms"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
-  },
-  "action": {
-    "default_title": "Share this tab in Junto"
-  },
-  "commands": {
-    "_execute_action": {
-      "description": "Share this tab in Junto"
-    }
   }
 }

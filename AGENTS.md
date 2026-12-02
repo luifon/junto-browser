@@ -15,10 +15,11 @@ The Junto repository is <https://github.com/luifon/junto>. Its `AGENTS.md`, ADR 
 
 - `src/manifest.json`: the extension, Manifest V3, Chrome only.
 - `src/protocol.ts`: the messages and the check of each message that arrives.
-- `src/background.ts`: the service worker.
-- `src/offscreen.ts`, `src/offscreen.html`: the offscreen document that will hold the captured tab.
+- `src/background.ts`: the service worker; `src/link.ts`: its port to the native messaging host.
+- `src/offscreen.ts`, `src/offscreen.html`: the offscreen document; `src/shares.ts`: the picker, the streams and the WebRTC connections of the shares.
 - `tests/`: the unit tests (Vitest).
 - `tools/mock-host/`: a stand-in for the Junto native messaging host, in Python without dependencies.
+- `tools/chrome-check/`: the check of the built extension in Chrome with a stand-in of the client (`README.md`, "Check it in Chrome").
 - `build.mjs`: bundles `src/` into `dist/` with esbuild.
 - `docs/`: the design, the plan and the protocol.
 

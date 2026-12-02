@@ -27,7 +27,7 @@ npm run build
 python3 -m unittest discover -s tools/mock-host -p "test_*.py"
 ```
 
-The workflow `.github/workflows/ci.yml` runs the same commands on each pull request.
+The workflow `.github/workflows/ci.yml` runs the same commands on each pull request. A change of `src/` also passes the Chrome check (`README.md`, "Check it in Chrome"), which needs Chrome and a display and is run by the author.
 
 ## Rules
 

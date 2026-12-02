@@ -1,35 +1,29 @@
 export const HOST_NAME = "junto.browser";
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
-export interface TabItem {
-  tabId: number;
-  windowId: number;
-  title: string;
-  url: string;
-  iconUrl: string | null;
-  active: boolean;
-  audible: boolean;
+export type EndReason = "stopped" | "source-ended" | "failed";
+export type RefusalReason = "cancelled" | "not-a-tab" | "busy" | "capture-failed";
+
+export interface PictureLimit {
+  width: number;
+  height: number;
 }
-
-export type EndReason = "stopped" | "tab-closed" | "failed";
-export type RefusalReason = "not-invoked" | "no-tab" | "capture-failed";
 
 export type FromClient =
   | { kind: "hello"; version: number }
-  | { kind: "list-tabs"; request: number }
-  | { kind: "start"; request: number; tabId: number; sound: boolean }
+  | { kind: "choose"; request: number; frameRate: number; limit: PictureLimit | null }
+  | { kind: "cancel"; request: number }
   | { kind: "answer"; share: string; sdp: string }
   | { kind: "candidate"; share: string; candidate: string; mid: string | null }
-  | { kind: "stop"; share: string };
+  | { kind: "stop"; share: string }
+  | { kind: "client-ended" };
 
 export type FromExtension =
   | { kind: "hello"; version: number }
-  | { kind: "tabs"; request: number; tabs: TabItem[] }
-  | { kind: "invoked"; tab: TabItem }
-  | { kind: "offer"; request: number | null; share: string; tabId: number; sdp: string }
+  | { kind: "offer"; request: number; share: string; sdp: string; sound: boolean }
   | { kind: "candidate"; share: string; candidate: string; mid: string | null }
   | { kind: "ended"; share: string; reason: EndReason }
-  | { kind: "refused"; request: number; reason: RefusalReason };
+  | { kind: "refused"; request: number; reason: RefusalReason; detail: string | null };
 
 type Fields = Record<string, unknown>;
 
@@ -41,8 +35,22 @@ function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+function isPositive(value: unknown): value is number {
+  return isCount(value) && value > 0;
+}
+
 function isText(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
+}
+
+function readLimit(value: unknown): PictureLimit | null | undefined {
+  if (value === null) {
+    return null;
+  }
+  if (isFields(value) && isPositive(value.width) && isPositive(value.height)) {
+    return { width: value.width, height: value.height };
+  }
+  return undefined;
 }
 
 export function readFromClient(value: unknown): FromClient | null {
@@ -52,12 +60,14 @@ export function readFromClient(value: unknown): FromClient | null {
   switch (value.kind) {
     case "hello":
       return isCount(value.version) ? { kind: "hello", version: value.version } : null;
-    case "list-tabs":
-      return isCount(value.request) ? { kind: "list-tabs", request: value.request } : null;
-    case "start":
-      return isCount(value.request) && isCount(value.tabId) && typeof value.sound === "boolean"
-        ? { kind: "start", request: value.request, tabId: value.tabId, sound: value.sound }
+    case "choose": {
+      const limit = readLimit(value.limit);
+      return isCount(value.request) && isPositive(value.frameRate) && limit !== undefined
+        ? { kind: "choose", request: value.request, frameRate: value.frameRate, limit }
         : null;
+    }
+    case "cancel":
+      return isCount(value.request) ? { kind: "cancel", request: value.request } : null;
     case "answer":
       return isText(value.share) && isText(value.sdp)
         ? { kind: "answer", share: value.share, sdp: value.sdp }
@@ -70,22 +80,9 @@ export function readFromClient(value: unknown): FromClient | null {
         : null;
     case "stop":
       return isText(value.share) ? { kind: "stop", share: value.share } : null;
+    case "client-ended":
+      return { kind: "client-ended" };
     default:
       return null;
   }
-}
-
-export function tabItem(tab: chrome.tabs.Tab): TabItem | null {
-  if (tab.id === undefined || tab.id === chrome.tabs.TAB_ID_NONE) {
-    return null;
-  }
-  return {
-    tabId: tab.id,
-    windowId: tab.windowId,
-    title: tab.title ?? "",
-    url: tab.url ?? "",
-    iconUrl: tab.favIconUrl ?? null,
-    active: tab.active,
-    audible: tab.audible ?? false,
-  };
 }
